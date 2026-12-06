@@ -76,6 +76,53 @@ display(con.execute("""
 
 Use `con.execute("DESCRIBE kpss_10_25").df()` to inspect a table's current columns. Confirm the database path before interpreting results.
 
+## Data dictionary
+
+The following key attributes are based on the prepared research dictionary. Types describe the intended KPSS schema; inspect the current database for actual types and any changes caused by later notebook cells.
+
+| Attribute | Table | Source | Description |
+| --- | --- | --- | --- |
+| `patent_num` (`BIGINT`) | `kpss_10_25` | KPSS | Patent number. This table selects patents with an issue date in 2010-2025. |
+| `permno` (`BIGINT`) | `kpss_10_25` | KPSS / CRSP | Permanent CRSP identifier for an individual security. A company can have multiple securities, each with its own PERMNO. |
+| `permco` (`BIGINT`) | `kpss_firm` | KPSS / CRSP | Permanent CRSP identifier for a company; links its securities at the company level. A later notebook cell also adds this field to `kpss_10_25`. |
+| `issue_date` (`DATE`) | `kpss_10_25` | KPSS | Patent grant date, parsed from the source's `YYYYMMDD` representation. |
+| `filing_date` (`DATE`) | `kpss_10_25` | KPSS | Patent application filing date, parsed from the source's `YYYYMMDD` representation. |
+| `xi_nominal` (`DOUBLE`) | `kpss_10_25` | KPSS | KPSS nominal patent market-value estimate, supplied by the KPSS authors. |
+| `xi_real` (`DOUBLE`) | `kpss_10_25` | KPSS | KPSS real patent market-value estimate, supplied by the KPSS authors; not recalculated from Yahoo prices here. |
+| `cites` (`BIGINT`) | `kpss_10_25` | KPSS | Forward patent citations in the KPSS data. |
+| `cpc` | `kpss_cpc` | KPSS | Cooperative Patent Classification code, part of an internationally compatible patent classification system. Check the loaded type with `DESCRIBE`. |
+| `patent_id` | `g_patent` | PatentsView | Patent identifier used to associate PatentsView records with KPSS `patent_num` after compatible type conversion. This is a logical relationship, not an asserted database foreign-key constraint. |
+| `patent_type` | `g_patent` | PatentsView | Patent category, such as design or reissue. |
+| `patent_date` | `g_patent` | PatentsView | Patent grant date. |
+| `num_claims` | `g_patent` | PatentsView | Number of patent claims. |
+| `withdrawn` | `g_patent` | PatentsView | Withdrawal indicator; source values include `1` for withdrawn and `0` for not withdrawn. |
+| `cpc_section` | `g_cpc_current` | PatentsView | CPC section: A human necessities; B operations and transport; C chemistry and metallurgy; D textiles and paper; E fixed constructions; F mechanical engineering, lighting, heating, weapons and blasting; G physics; H electricity; Y general tagging of new technological developments. |
+| `disambig_assignee_organization` | `g_assignee_disambiguated` | PatentsView | Disambiguated organization name when the assignee is an organization. It is not by itself a verified CRSP company identifier. |
+| `assignee_type` | `g_assignee_disambiguated` | PatentsView | Assignee category. The prepared dictionary lists 1 unassigned, 2 US company, 3 foreign company, 4 US individual, 5 foreign individual, 6 US federal government, 7 foreign government, 8 US county government, and 9 US state government. A leading `1` denotes part interest; check the applicable PatentsView release documentation before decoding. |
+| `cik` | `crosswalk_permno_ticker` | SEC EDGAR | SEC Central Index Key for a candidate matched filer. |
+| `ticker` | `crosswalk_permno_ticker` | SEC EDGAR | Candidate security symbol from the SEC company ticker list. Share-class symbols may include a dot. |
+| `yahoo_ticker` | `crosswalk_permno_ticker` | Derived from SEC ticker | Candidate Yahoo Finance symbol: the notebook replaces dots with hyphens. This formatting conversion alone does not verify the security or its historical price coverage. |
+| `adj_close` | `yahoo_stock_prices` | Yahoo Finance via [`yfinance`](https://pypi.org/project/yfinance/) | Adjusted-close price returned by Yahoo Finance; used by the later price-loading step to calculate historical daily returns. |
+
+### Derived event-study attributes
+
+These are analytical concepts, not necessarily persisted database columns.
+
+| Attribute | Description | Status |
+| --- | --- | --- |
+| `event_date` | First benchmark trading day on or after the patent's `issue_date`; this is trading day 0. | The pilot maps dates to a trading-day index, rather than storing an `event_date` column. |
+| `event_window` | Range of trading days around day 0. The proposed short window is `[-1, +1]`; the proposed medium window is `[-5, +5]`. | The pilot calculates `[-1, +1]` and `[0, +1]`; `[-5, +5]` is planned, not implemented in the pilot. |
+
+## Planned calculations
+
+After validating patent-to-security matches and price coverage, the intended analysis is:
+
+1. **Define events and windows.** Match each eligible grant to the first trading day on or after its issue date, then construct the proposed `[-1, +1]` and `[-5, +5]` trading-day windows.
+2. **Calculate daily returns.** Use consecutive adjusted closes for each security and the corresponding market benchmark returns. Check that prices and returns cover both estimation and event windows.
+3. **Estimate expected returns.** Fit a market model for each security/event using the benchmark. The existing pilot estimates `alpha` and `beta` over trading days `[-130, -11]`, requiring at least 80 valid observations.
+4. **Calculate abnormal and cumulative abnormal returns.** For each event day, subtract the market-model expected return from the stock return; sum abnormal returns across the chosen window to obtain CAR. The pilot already calculates `[0, +1]` and `[-1, +1]`; the `[-5, +5]` calculation remains planned.
+5. **Compare patent groups.** Develop and validate a digital-versus-traditional classification using CPC and potentially patent text, then compare event-study results and patent characteristics across groups. The classification and final comparisons remain to be designed and validated.
+
 ## Conceptual ERD
 
 This is a **proposed logical view**, not a declaration of enforced DuckDB primary or foreign keys. Lines show possible joins, not verified one-to-one mappings. `patent_num` is generally numeric in KPSS, while PatentsView `patent_id` is text, so joins need compatible types and checked identifiers.
