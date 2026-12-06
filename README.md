@@ -7,7 +7,6 @@ This project prepares a patent-level dataset for an event study of the stock-mar
 ## Repository and data
 
 - [`notebooks/01_load_kpss_uspto_data.ipynb`](notebooks/01_load_kpss_uspto_data.ipynb) contains the main loading, audit, crosswalk, and pilot analysis workflow.
-- [`notebooks/01_load_kpss.ipynb`](notebooks/01_load_kpss.ipynb) is an earlier KPSS notebook.
 - `data/patents_2010_2025.duckdb` is the intended local database. Data, extracted files, Parquet outputs, and DuckDB files are excluded from Git by [`.gitignore`](.gitignore); they are not included when cloning this repository.
 
 ### Data sources
