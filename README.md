@@ -2,7 +2,7 @@
 
 This project prepares a patent-level dataset for an event study of the stock-market reaction to patent grants, with the longer-term aim of comparing digital-intensive and traditional inventions. It combines KPSS patent and CRSP identifiers, PatentsView patent metadata and text, SEC company identifiers, and Yahoo Finance prices in a local DuckDB database.
 
-**Status: exploratory research in progress.** The patent-to-company-to-ticker crosswalk and coverage counts require validation before being used as final thesis results. A digital-versus-traditional classification and a final event-study sample are not yet established in the notebook.
+**Status: exploratory research in progress.** Patents are now linked to one candidate ticker per PERMNO (Steps 13.1-13.3), but these matches come from SEC and assignee names and have **not** been verified against CRSP or other independent security-name records. A digital-versus-traditional classification and a final event-study sample are not yet established in the notebook.
 
 ## Repository and data
 
@@ -30,9 +30,38 @@ The notebook is an exploratory sequence, not a fully automated production pipeli
 4. **Load patent metadata and text (steps 9.3-9.7).** Load extracted non-text files; tables with a `patent_id` are joined to the KPSS sample, while lookup tables without it are loaded in full. Append available annual claims and brief-summary files separately, preserving their source year and file. Inspect annual coverage and investigate malformed text, including the 2021 brief-summary file.
 5. **Inventory tables and load the market benchmark (steps 9.8 and preceding audit cells).** Inspect table schemas and row counts; download `^GSPC` and `SPY` prices and calculate daily returns in `yahoo_market_benchmark`.
 6. **Build a pilot crosswalk and event study (steps 10-10.1).** Examine the top patenting firms, combine SEC name matches with manually specified pilot ticker mappings, and download prices. The pilot market model uses the S&P 500 trading calendar, maps grant dates to the next trading day, estimates alpha and beta over days -130 to -11 with at least 80 observations, and computes CARs for `[0, +1]` and `[-1, +1]`. It is an exploratory calculation, not a final validated result.
-7. **Expand the candidate crosswalk (steps 10.2-10.3).** Inspect schemas and associate assignee names and types with SEC company names using normalized exact and core-token matching. Store matched and unmatched candidates in `crosswalk_permno_ticker`, along with observed PERMCO/PERMNO lists and primary-candidate flags.
+7. **Expand the candidate crosswalk (steps 10.2-10.3).** Inspect schemas and associate assignee names and types with SEC company names using normalized exact and core-token matching. Store matched and unmatched candidates in an assignee-level `crosswalk_permno_ticker`, along with observed PERMCO/PERMNO lists and primary-candidate flags. Step 13.1 later replaces this table (see below).
 8. **Load stock prices and investigate coverage (steps 10.4-10.10).** Download adjusted-close histories using `yfinance`, calculate daily returns, inspect patent/identifier coverage, append additional tickers, and retry examples with missing histories. Step 10.4 defaults to the top 200 eligible tickers; later cells attempt additional downloads.
-9. **Check duplicates and remaining gaps (step 10.11).** Inspect duplicate ticker/date price rows, deduplicate prices when duplicates are found, and inspect patents with multiple candidate tickers. Step 12 currently contains only a heading: a validated one-ticker-per-patent result has **not** been implemented.
+9. **Check duplicates (step 10.11).** Inspect duplicate ticker/date price rows, deduplicate prices when duplicates are found, and inspect patents with multiple candidate tickers.
+10. **Repair and extend the assignee-level crosswalk (steps 12-12.26).** Inspect and describe the crosswalk, apply manual and SEC-directory recovery tiers for large assignees (subsidiaries, acquired firms, foreign listings), and report unmatched assignees. These manual mappings are hand-specified candidates and are not independently verified. The assignee-level totals double count patents (see the funnel below).
+11. **Build one ticker per PERMNO (steps 13.1-13.3).**
+    - **13.1** replaces `crosswalk_permno_ticker` with one row per KPSS PERMNO. The PERMNO of each patent defines the firm; the crosswalk only supplies its ticker. Only the first-listed assignee (`assignee_sequence = 0`) is used as evidence, so co-assignees cannot add tickers from other companies. The SEC company supported by most of a PERMNO's patents is kept if it accounts for at least 60% of them; otherwise the PERMNO is marked ambiguous. If that company has several tickers, the one with Yahoo price data is kept. The placeholder CIK `0000000000` used for foreign listings is not treated as one company.
+    - **13.2** creates `permno_ticker_validity`, with date limits for each ticker. When several PERMNOs share a ticker (for example acquired firms mapped to the acquirer), the PERMNO still patenting the latest is treated as the owner and the others are excluded. Valid event dates run from the first Yahoo price date plus 190 days to the last price date minus 7 days.
+    - **13.3** summarizes the patent funnel and ticker counts, and lists tickers that still need Yahoo prices.
+
+## Patent funnel and ticker coverage
+
+Counts were queried from the database on 2026-12-09. A patent has exactly one PERMNO in `kpss_10_25`, so the deduplicated rows below are counts of unique patents.
+
+| Step / Filtering Stage | Unique Patents | % of Raw Sample | Notes |
+| --- | ---: | ---: | --- |
+| KPSS patent universe (`kpss_10_25` and `kpss_firm`) | 1,725,791 | 100.00% | Initial sample from KPSS, grants 2010-2025. Baseline before filtering to patents with US market-return data. |
+| Matching assignees to Yahoo tickers using SEC EDGAR (old, before deduplication) | 1,928,890 (links, not unique patents) | 111.77% | Sum of `patent_count` in the old assignee-level crosswalk. A patent was counted once per assignee organization and once per ticker candidate, which duplicates patents and would duplicate pricing events. |
+| Deduplicated: PERMNO has one candidate ticker | 1,539,840 | 89.23% | One ticker per PERMNO, not per assignee or PERMCO, because a patent can be claimed by multiple assignees. Only the first-listed assignee is used. |
+| ... of which the ticker has Yahoo adjusted close prices | 1,064,192 | 61.66% | `accepted` matches. The remaining tickers need their prices downloaded. |
+| ... of which the grant date is inside the ticker's date limits | 993,511 | 57.57% | Excludes predecessor PERMNOs of shared tickers and grants outside `valid_from` to `valid_to`. |
+
+| PERMNO and ticker counts | Count |
+| --- | ---: |
+| PERMNOs in KPSS | 3,890 |
+| PERMNOs with one candidate ticker | 1,698 |
+| Distinct candidate tickers | 1,637 |
+| Tickers with Yahoo adjusted close prices | 1,488 |
+| Tickers still missing Yahoo prices | 149 |
+| Ambiguous PERMNOs (tied or low share) | 10 |
+| PERMNOs without any candidate (no SEC match, often private firms, universities and foreign companies) | 2,182 |
+
+The next step is to download Yahoo adjusted close prices for the 149 missing tickers. The largest by patents include LG Electronics (`066570.KS`), Canon (`CAJ`), Qualcomm (`QCOM`), Alphabet (`GOOGL`), BMW (`BMWYY`) and Ericsson (`ERIC`).
 
 ## DuckDB table inventory
 
@@ -56,24 +85,37 @@ The following persistent tables were recorded in the notebook's inventory and la
 | `g_cpc_title` | CPC class, subclass, and group titles; lookup, not a patent fact table. |
 | `g_uspc_at_issue` | US patent classification assignments at issue. |
 | `g_wipo_technology` | Patent-to-WIPO technology fields and sectors. |
-| `crosswalk_permno_ticker` | Candidate assignee/SEC company matches, CIK, SEC and Yahoo tickers, match method, primary flag, and aggregated observed PERMCO/PERMNO lists. Its schema has changed between pilot and later steps. |
-| `yahoo_stock_prices` | Yahoo stock-price observations, intended at ticker/trading-date grain, including adjusted close and daily return. The columns depend on which price-loading or deduplication cells ran. |
+| `crosswalk_permno_ticker` | One row per KPSS PERMNO (Step 13.1): candidate SEC company (`cik10`, `company_name`), `ticker`, `yahoo_ticker`, evidence counts (`cik_patents`, `evidence_patents`, `cik_share`) and `match_status`. It replaced the earlier assignee-level table of the same name. |
+| `permno_ticker_validity` | One row per PERMNO (Step 13.2): first and last grant dates, Yahoo price window, shared-ticker status, `valid_from`, `valid_to` and `event_study_ready`. |
+| `yahoo_stock_prices` | Yahoo stock-price observations at ticker/trading-date grain: `trade_date`, `yahoo_ticker`, `adj_close`, `volume` and `daily_return`. |
 | `yahoo_market_benchmark` | Benchmark ticker/trading-date observations for `^GSPC` and `SPY`, including prices, volume, and daily return. |
 
-For example, the saved inventory before the later crosswalk and price steps recorded **1,725,791** `kpss_10_25` rows and **1,725,779** `g_patent` rows. These are historical notebook outputs, not a live count or proof of complete matching. The saved duplicate check later found **151,806** duplicate price rows before a deduplication cell ran.
+### Table sizes
 
-To inspect your current database in a notebook with `con` connected to the intended file:
+Queried from the database on 2026-12-09. Rows are records and columns are attributes, not counts of unique patents or firms.
 
-```python
-display(con.execute("""
-    SELECT table_name
-    FROM information_schema.tables
-    WHERE table_schema = 'main' AND table_type = 'BASE TABLE'
-    ORDER BY table_name
-""").df())
-```
-
-Use `con.execute("DESCRIBE kpss_10_25").df()` to inspect a table's current columns. Confirm the database path before interpreting results.
+| Table | Rows | Columns | Observation |
+| --- | ---: | ---: | --- |
+| `kpss_10_25` | 1,725,791 | 8 | Unique `patent_num`; includes the added `permco`. |
+| `kpss_firm` | 3,831,908 | 3 | |
+| `kpss_cpc` | 3,831,908 | 2 | |
+| `g_patent` | 1,725,779 | 8 | |
+| `g_application` | 1,725,779 | 6 | |
+| `g_assignee_disambiguated` | 1,770,472 | 8 | A patent can have several assignee rows. |
+| `g_inventor_disambiguated` | 5,528,669 | 7 | |
+| `g_location_disambiguated` | 100,452 | 9 | |
+| `g_patent_abstract` | 1,725,779 | 2 | |
+| `g_claims` | 30,434,691 | 8 | |
+| `g_brf_sum_text` | 1,725,745 | 4 | |
+| `g_cpc_at_issue` | 8,440,043 | 9 | |
+| `g_cpc_current` | 14,685,177 | 7 | |
+| `g_cpc_title` | 271,366 | 6 | |
+| `g_uspc_at_issue` | 2,166,258 | 6 | |
+| `g_wipo_technology` | 2,729,469 | 5 | |
+| `crosswalk_permno_ticker` | 3,890 | 17 | One row per PERMNO. |
+| `permno_ticker_validity` | 3,890 | 14 | One row per PERMNO. |
+| `yahoo_market_benchmark` | 8,552 | 5 | 4,276 rows each for `SPY` and `^GSPC`. |
+| `yahoo_stock_prices` | 4,704,578 | 5 | 1,534 distinct tickers, 2009-01-02 to 2025-12-31. |
 
 ## Data dictionary
 
@@ -98,9 +140,15 @@ The following key attributes are based on the prepared research dictionary. Type
 | `cpc_section` | `g_cpc_current` | PatentsView | CPC section: A human necessities; B operations and transport; C chemistry and metallurgy; D textiles and paper; E fixed constructions; F mechanical engineering, lighting, heating, weapons and blasting; G physics; H electricity; Y general tagging of new technological developments. |
 | `disambig_assignee_organization` | `g_assignee_disambiguated` | PatentsView | Disambiguated organization name when the assignee is an organization. It is not by itself a verified CRSP company identifier. |
 | `assignee_type` | `g_assignee_disambiguated` | PatentsView | Assignee category. The prepared dictionary lists 1 unassigned, 2 US company, 3 foreign company, 4 US individual, 5 foreign individual, 6 US federal government, 7 foreign government, 8 US county government, and 9 US state government. A leading `1` denotes part interest; check the applicable PatentsView release documentation before decoding. |
-| `cik` | `crosswalk_permno_ticker` | SEC EDGAR | SEC Central Index Key for a candidate matched filer. |
-| `ticker` | `crosswalk_permno_ticker` | SEC EDGAR | Candidate security symbol from the SEC company ticker list. Share-class symbols may include a dot. |
+| `assignee_sequence` | `g_assignee_disambiguated` | PatentsView | Order in which an assignee appears in the patent file; the sequence begins at 0. Only `0` (first-listed assignee) is used as evidence for the ticker crosswalk. |
+| `cik10` | `crosswalk_permno_ticker` | SEC EDGAR | Ten-digit SEC Central Index Key of the candidate company. Empty for manually mapped foreign listings that use a placeholder. |
+| `ticker` | `crosswalk_permno_ticker` | SEC EDGAR | Candidate security symbol for the PERMNO from the SEC company ticker list, or from a manual mapping. Share-class symbols may include a dot. |
 | `yahoo_ticker` | `crosswalk_permno_ticker` | Derived from SEC ticker | Candidate Yahoo Finance symbol: the notebook replaces dots with hyphens. This formatting conversion alone does not verify the security or its historical price coverage. |
+| `cik_share` | `crosswalk_permno_ticker` | Derived | Share of the PERMNO's matched patents that point to the selected SEC company. |
+| `match_status` | `crosswalk_permno_ticker` | Derived | `accepted` (one ticker with prices), `candidate_no_price_data`, `ambiguous_tied`, `ambiguous_low_share` (below 60%) or `no_candidate`. |
+| `date_limit_status` | `permno_ticker_validity` | Derived | `unique_ticker`, `ticker_owner`, `predecessor_excluded` (another PERMNO owns the shared ticker) or `no_ticker`. |
+| `valid_from`, `valid_to` | `permno_ticker_validity` | Derived | Grant dates for which the PERMNO's ticker can be used: first Yahoo price date plus 190 days, to last price date minus 7 days. |
+| `event_study_ready` | `permno_ticker_validity` | Derived | True when the match is `accepted` and the ticker is unique or owned by the PERMNO. A patent is usable only if its grant date is also inside `valid_from` to `valid_to`. |
 | `adj_close` | `yahoo_stock_prices` | Yahoo Finance via [`yfinance`](https://pypi.org/project/yfinance/) | Adjusted-close price returned by Yahoo Finance; used by the later price-loading step to calculate historical daily returns. |
 
 ### Derived event-study attributes
@@ -130,6 +178,8 @@ This is a **proposed logical view**, not a declaration of enforced DuckDB primar
 erDiagram
     KPSS_10_25 }o..o{ KPSS_FIRM : "patent_num + permno"
     KPSS_10_25 }o..o{ KPSS_CPC : "patent_num"
+    KPSS_10_25 }o..o| CROSSWALK_PERMNO_TICKER : "permno"
+    CROSSWALK_PERMNO_TICKER ||..|| PERMNO_TICKER_VALIDITY : "permno"
     KPSS_10_25 }o..o{ G_PATENT : "patent_num = patent_id"
     G_PATENT }o..o{ G_APPLICATION : "patent_id"
     G_PATENT }o..o{ G_PATENT_ABSTRACT : "patent_id"
@@ -145,7 +195,6 @@ erDiagram
     G_CPC_CURRENT }o..o{ G_CPC_TITLE : "CPC classification"
     G_PATENT }o..o{ G_USPC_AT_ISSUE : "patent_id"
     G_PATENT }o..o{ G_WIPO_TECHNOLOGY : "patent_id"
-    G_ASSIGNEE_DISAMBIGUATED }o..o{ CROSSWALK_PERMNO_TICKER : "candidate name and type"
     CROSSWALK_PERMNO_TICKER }o..o{ YAHOO_STOCK_PRICES : "yahoo_ticker"
     YAHOO_MARKET_BENCHMARK {
         varchar ticker
@@ -154,16 +203,19 @@ erDiagram
     }
 ```
 
-The benchmark is used by trading date in the event study; it is not a company-to-ticker foreign key. A future normalized, date-aware patent/security mapping would be preferable to joining against comma-separated `permcos_seen` and `permnos_seen`.
+The benchmark is used by trading date in the event study; it is not a company-to-ticker foreign key. The ticker for each patent comes from its KPSS `permno`. Assignee records were used only as evidence when building `crosswalk_permno_ticker` and are not a join path for patent events.
 
 ## Important limitations and next steps
 
-- **Crosswalks are candidates, not verified identities.** Name normalization can match unrelated companies or miss subsidiaries. Aggregated identifiers can associate a patent with multiple candidate companies and tickers. `is_primary` selects a candidate within the notebook's grouping; it does not prove a unique correct match for a patent.
-- **Coverage results can overlap.** Steps 10.5 and 10.6 join through aggregated identifiers. A patent can appear in both price-available and missing-price groups, so these counts are not mutually exclusive and should not be added or interpreted as verified patent-level coverage. The multiple-ticker check demonstrates the ambiguity.
-- **Matching all patents is a goal, not an established result.** Some firms, filings, and historical securities may not have a usable SEC ticker or Yahoo price history. Tickers, listings, ownership, and security identifiers can change over time. Do not invent identifiers to fill gaps; preserve unmatched and ambiguous cases and investigate them using authoritative, date-aware sources.
-- **Prices need event-date coverage.** A ticker having any loaded price rows does not mean there are enough valid observations around every patent grant date. Yahoo Finance can return empty or incomplete histories; an empty response alone does not prove a security was delisted. Check trading calendars, estimation windows, and missing returns.
+- **Tickers are candidates, not verified identities.** The one-ticker-per-PERMNO table is built from SEC and assignee names, not from CRSP security names. A PERMNO is a security, but the SEC company is inferred from patent assignees; share classes, name changes and ownership changes can make the ticker wrong. Verify against independent, date-aware sources such as CRSP security name history before final use.
+- **No backup of the old assignee-level crosswalk.** Step 13.1 replaced the previous `crosswalk_permno_ticker` and no copy was kept in the database. Steps 10.3-12.26 can rebuild it, but Step 13.1 cannot be rerun until they have. The funnel's 1,928,890 figure is the value recorded before the replacement.
+- **First assignee only.** Using only `assignee_sequence = 0` avoids co-assignee contamination, but patents whose first assignee is not matched contribute no evidence, and PERMNOs with weak evidence are marked ambiguous or unmatched.
+- **Shared tickers use a heuristic.** Predecessor PERMNOs (for example acquired firms) are excluded by treating the PERMNO that patents latest as the ticker's owner. This is not verified; some owners may be wrong (for example AVGO).
+- **Known mapping errors.** The manual override for LG Electronics pairs `LPL` (LG Display's ADR) with the Korean listing `066570.KS`. The SEC placeholder CIK `0000000000` was used for foreign listings and is not a real identifier.
+- **Prices are incomplete.** 149 candidate tickers still lack Yahoo adjusted close prices. A ticker having price rows also does not guarantee coverage around every grant date, so the date limits in `permno_ticker_validity` apply. Yahoo can return empty or incomplete histories; an empty response alone does not prove a security was delisted.
+- **Matching all patents is a goal, not an established result.** 2,182 PERMNOs (about 5% of patents) have no candidate ticker. Do not invent identifiers to fill gaps; preserve unmatched and ambiguous cases and investigate them using authoritative, date-aware sources.
 - **Text completeness needs review.** The annual text audit in step 9.5 checks 2010-2024, not 2025. The 2021 brief-summary repair uses line-based parsing despite multiline source text; validate the recovered full text and skipped lines before text analysis. Other parse errors or missing source files also need review.
-- **Avoid row multiplication.** Patents can have multiple assignees, inventors, classifications, and claims. Joining these tables directly can duplicate patent rows; aggregate or select explicitly for each analysis.
+- **Avoid row multiplication.** Patents can have multiple assignees, inventors, classifications, and claims. Joining these tables directly can duplicate patent rows; aggregate or select explicitly for each analysis. Count unique patents, not summed `patent_count` values.
 - **Digital classification is planned.** CPC codes and text could support a documented classification, but the notebook does not yet implement a validated digital/traditional rule.
 
 ## Running locally
